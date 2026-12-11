@@ -1,0 +1,37 @@
+{
+  "name": "wp-migrate-cli",
+  "version": "0.1.0",
+  "description": "Move a WordPress site between your computer and hosting with one command, rewriting URLs safely, including PHP serialized data.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "malik7mb7",
+  "homepage": "https://github.com/malik7mb7/wp-migrate-cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malik7mb7/wp-migrate-cli.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\" \"scripts/*.test.mjs\"",
+    "readme:check": "node scripts/readme-check.mjs README.md"
+  },
+  "bin": {
+    "wp-migrate": "bin/wp-migrate.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "keywords": [
+    "wordpress",
+    "migration",
+    "search-replace",
+    "serialized",
+    "mysqldump",
+    "ssh",
+    "cli"
+  ]
+}
