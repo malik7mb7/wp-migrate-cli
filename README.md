@@ -9,6 +9,8 @@ wp-migrate migrate local live --overwrite  # back up "live", then apply
 
 > **Status: version 0.1.0, not yet proven on real servers.** It has been tested only against stand-in programs and made-up database dumps. It has **never** been run against a real SSH host, a real cPanel account or a real MySQL or MariaDB server. Try it on a staging copy first, and keep your own backup as well.
 
+wp-migrate-cli is an independent project. It is not affiliated with or endorsed by WP Migrate, WP Engine, the WordPress Foundation or WordPress.org.
+
 ## Why wp-migrate-cli
 
 - **Works from Windows.** You need Node.js and `ssh`. You do not need Ruby or rsync.
@@ -319,6 +321,7 @@ Only SSH keys work. The tool runs `ssh` with `BatchMode=yes`, so `ssh` cannot as
 - The site address with `http://` or `https://`, as `//host`, JSON-escaped and URL-encoded.
 - The folder path, in its slash styles.
 - Both inside serialized data, including nested values and objects.
+- Serialized data inside a JSON string. The new lengths count the bytes after the JSON escapes are removed, and the JSON keeps its style (`\/` and `\u00e9` escapes or not). If the JSON uses escapes the tool cannot write back exactly, or the escaped serialized data sits in text that is not JSON, the value is left and reported.
 
 The scheme and host of an address, and the drive letter of a Windows folder, match in any letter case. The rest of the address or folder is case-sensitive. URL-encoded addresses match with `%3A` or `%3a`. Longer names are not touched: replacing `old.test` leaves `old.test.au` alone. Only ASCII letters, digits, `-` and `_` make a name longer, so an Arabic comma, a full stop like `。` or Arabic letters right after an address do not stop it from being replaced. A host name without `//`, such as in an email address, is not changed. `guid` values are kept. Values that cannot be rewritten safely are left and reported.
 
@@ -336,6 +339,8 @@ These are not copied or restored:
 
 The file archives saved on your computer do not hold these either.
 
+Files sent from Linux or macOS keep their permission bits, so a `0600` file stays private on the host. Files sent from Windows are stored as `0644`. The host's `umask` can still remove bits when the files are written.
+
 ## Limits
 
 - No multisite.
@@ -346,7 +351,7 @@ The file archives saved on your computer do not hold these either.
 - Stored procedures, functions and scheduled database events are not copied or backed up.
 - Base64-encoded or compressed data inside the database is not rewritten.
 - Array keys that hold the old value are reported, not rewritten.
-- When you move a site from Windows to Linux, backslashes after the old folder become forward slashes only as far as the next space or unusual character. A backslash followed by `n`, `r`, `t`, `f`, `v`, `b`, `u` and four hex digits, or `x` and two hex digits could be a line break or another escape, so the tool leaves it and the rest of that path as they are, and reports it. Check stored paths with spaces after the move.
+- When you move a site from Windows to Linux, backslashes after the old folder become forward slashes only as far as the next space or unusual character. A backslash followed by `n`, `r`, `t`, `f`, `v`, `b`, `u` and four hex digits, or `x` and two hex digits could be a line break or another escape, so the tool leaves it and the rest of that path as they are, and reports the table and column. Check stored paths with spaces after the move.
 - A serialized string in PHP's escaped `S:` form is left as it was and reported. PHP itself never writes it.
 - Empty folders are not copied.
 - A file that changes on the host while it is being archived stops the run. Run it again.
@@ -361,7 +366,7 @@ The file archives saved on your computer do not hold these either.
 npm test
 ```
 
-Tests never connect anywhere. The SSH tests use a stand-in program. Tests that need a POSIX shell with GNU `tar` are skipped where there is none. One test compares results with PHP and is skipped without PHP.
+Tests never connect anywhere. CI runs them on Ubuntu, Windows and macOS with Node.js 22 and 24. The SSH tests use a stand-in program. Tests that need a POSIX shell with GNU `tar` are skipped where there is none. One test compares results with PHP and is skipped without PHP.
 
 ## Contributing
 

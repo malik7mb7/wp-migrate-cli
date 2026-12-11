@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { inspectArchive, isExcluded, localFiles, packLocal, safeName, unpackLocal, windowsProblem } from '../src/files.js';
+import { archiveMode, inspectArchive, isExcluded, localFiles, packLocal, safeName, unpackLocal, windowsProblem } from '../src/files.js';
 import { readTar, writeTar } from '../src/tar.js';
 import { checkWindowsNames } from '../src/migrate.js';
 import { hasGnuShell, posixPath, read, tempDir, write } from './helpers.mjs';
@@ -24,7 +24,7 @@ async function listTar(buffer) {
   for await (const e of readTar(Readable.from([buffer]))) {
     const chunks = [];
     for await (const c of e.content) chunks.push(c);
-    out.push({ name: e.name, type: e.type, text: Buffer.concat(chunks).toString() });
+    out.push({ name: e.name, type: e.type, mode: e.mode, text: Buffer.concat(chunks).toString() });
   }
   return out;
 }
@@ -135,4 +135,22 @@ test('file rules apply to files only; folders are left out by name alone', async
   const names = [];
   for await (const f of localFiles(root)) names.push(f.name);
   assert.deepEqual(names.sort(), ['wp-content/plugins/wp-config-file-editor.php', 'wp-content/uploads/.env/notes.txt', 'wp-content/uploads/old.log/readme.txt']);
+});
+
+test('a local archive keeps file permissions on Linux and macOS, and uses 0644 on Windows', async (t) => {
+  const dir = tempDir(t);
+  chmodSync(write(dir, 'wp-content/private.txt', 'secret'), 0o600);
+  chmodSync(write(dir, 'wp-content/run.sh', 'echo'), 0o755);
+  const archive = join(dir, 'a.tar.gz');
+  await packLocal(dir, archive);
+  const modes = Object.fromEntries((await listTar(gunzipSync(readFileSync(archive)))).map((e) => [e.name, e.mode]));
+  const posix = process.platform !== 'win32';
+  assert.deepEqual(modes, { 'wp-content/private.txt': posix ? 0o600 : 0o644, 'wp-content/run.sh': posix ? 0o755 : 0o644 });
+});
+
+test('the archive mode of a local file: its permission bits on Linux and macOS, 0644 on Windows', () => {
+  assert.equal(archiveMode(0o100600, 'linux'), 0o600);
+  assert.equal(archiveMode(0o100755, 'darwin'), 0o755);
+  assert.equal(archiveMode(0o104755, 'linux'), 0o755, 'setuid and similar bits are dropped');
+  assert.equal(archiveMode(0o100666, 'win32'), 0o644);
 });

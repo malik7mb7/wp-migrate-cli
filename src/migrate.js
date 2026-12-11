@@ -24,9 +24,6 @@ export function replaceSummary(report, stats) {
   ];
   if (report.guidSkipped) lines.push(`Kept: ${count(report.guidSkipped, 'guid value')} (WordPress guids are never changed).`);
   if (stats.longerName) lines.push(`Kept: ${count(stats.longerName, 'match', 'matches')} inside a longer name.`);
-  if (stats.ambiguous) {
-    lines.push(`Kept: ${count(stats.ambiguous, 'backslash', 'backslashes')} after a Windows folder that may be a line break or another escape, not a folder.`);
-  }
   for (const [key, times] of report.issues) {
     const [code, table, column] = key.split('|');
     const where = [table, column].filter(Boolean).join('.') || 'the dump';

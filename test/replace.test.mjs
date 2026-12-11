@@ -147,3 +147,44 @@ test('the escaped S: form of a serialized string is reported and left as it was'
   }
   assert.equal(replacer.stats.replaced, 0);
 });
+
+const shop = urlPairs('http://localhost/shop', 'https://shop.example');
+
+test('serialized data inside a JSON string gets new lengths that count the unescaped bytes', () => {
+  const replacer = createReplacer(shop);
+  const issues = new Set();
+  const input = '{"k":"a:1:{s:3:\\"url\\";s:27:\\"http:\\/\\/localhost\\/shop\\/a.jpg\\";}"}';
+  const out = replacer.value(Buffer.from(input), issues).toString();
+  assert.equal(out, '{"k":"a:1:{s:3:\\"url\\";s:26:\\"https:\\/\\/shop.example\\/a.jpg\\";}"}');
+  assert.deepEqual([...issues], []);
+  // The inner value is valid serialized data again: 26 bytes once the JSON escapes are removed.
+  assert.equal(JSON.parse(out).k, 'a:1:{s:3:"url";s:26:"https://shop.example/a.jpg";}');
+  assert.equal(replacer.stats.serialized, 1);
+});
+
+test('JSON-escaped serialized strings count bytes, not escapes, and keep the JSON style', () => {
+  const replacer = createReplacer(shop);
+  // Non-ASCII written as \u escapes (PHP json_encode default), slashes not escaped, a nested quote.
+  const inner = 's:40:"http://localhost/shop/صورة \\"x\\".jpg";';
+  const input = JSON.stringify({ v: inner }).replace(/[\u0080-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const issues = new Set();
+  const out = replacer.value(Buffer.from(input), issues).toString();
+  assert.deepEqual([...issues], []);
+  assert.ok(!/[\u0080-￿]/.test(out), 'non-ASCII stays escaped');
+  assert.equal(JSON.parse(out).v, 's:39:"https://shop.example/صورة \\"x\\".jpg";');
+});
+
+test('serialized data in JSON that cannot be rewritten safely is left as it was and reported', () => {
+  const replacer = createReplacer(shop);
+  // Not JSON as a whole (a block comment in post_content): the escaped lengths cannot be fixed safely.
+  const comment = '<!-- wp:x {"d":"s:27:\\"http:\\/\\/localhost\\/shop\\/a.jpg\\";"} /-->';
+  // JSON in a style this tool cannot write back exactly (PHP's JSON_HEX_TAG: <).
+  const hexTag = '{"d":"s:29:\\"http:\\/\\/localhost\\/shop\\/\\u003Cb\\u003E.jpg\\";"}';
+  for (const text of [comment, hexTag]) {
+    const issues = new Set();
+    const input = Buffer.from(text);
+    assert.equal(replacer.value(input, issues), input, text);
+    assert.deepEqual([...issues], [text === comment ? 'embedded-serialized' : 'json-serialized'], text);
+  }
+  assert.equal(replacer.stats.replaced, 0);
+});

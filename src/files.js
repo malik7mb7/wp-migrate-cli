@@ -71,7 +71,7 @@ async function* walkFolder(dir, name, ancestors) {
     }
     if (isExcluded(child, info.isDirectory())) continue;
     if (info.isDirectory()) yield* walkFolder(path, child, ancestors);
-    else if (info.isFile()) yield { name: child, path, size: info.size, mtime: info.mtimeMs / 1000 };
+    else if (info.isFile()) yield { name: child, path, size: info.size, mode: info.mode, mtime: info.mtimeMs / 1000 };
   }
   ancestors.delete(real);
 }
@@ -81,10 +81,18 @@ export function localFiles(sitePath) {
   return walkFolder(join(sitePath, 'wp-content'), 'wp-content', new Set());
 }
 
+/**
+ * The permission bits a local file gets in an archive. Linux and macOS keep their own, so a private
+ * 0600 file stays private on the host. Windows has no such bits, so its files are stored as 0644.
+ */
+export function archiveMode(mode, platform = process.platform) {
+  return platform === 'win32' ? 0o644 : mode & 0o777;
+}
+
 export async function packLocal(sitePath, file) {
   async function* entries() {
     for await (const f of localFiles(sitePath)) {
-      yield { name: f.name, size: f.size, mode: 0o644, mtime: f.mtime, content: createReadStream(f.path) };
+      yield { name: f.name, size: f.size, mode: archiveMode(f.mode), mtime: f.mtime, content: createReadStream(f.path) };
     }
   }
   await pipeline(Readable.from(writeTar(entries()), { objectMode: false }), createGzip(), createWriteStream(file, { mode: 0o600 }));

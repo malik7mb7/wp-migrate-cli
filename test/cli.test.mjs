@@ -123,3 +123,13 @@ test('restore: --no-safety-backup needs --confirm with the site name, and the ne
   const help = (await cli(['--help'])).out;
   for (const flag of ['--no-safety-backup', '--confirm', '--allow-empty-destination']) assert.ok(help.includes(flag), flag);
 });
+
+test('replace: a Windows path that was only partly rewritten is reported with its table and column', async (t) => {
+  const dir = tempDir(t);
+  const input = join(dir, 'in.sql');
+  writeFileSync(input, makeDump({ note: 'C:\\xampp\\htdocs\\shop\\wp-content\\uploads\\new\\a.jpg' }));
+  const result = await cli(['replace', input, join(dir, 'out.sql'), '--from-path', 'C:\\xampp\\htdocs\\shop', '--to-path', '/home/user/public_html']);
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.out, /Warning: wp_options\.option_value: a Windows path was only partly rewritten/);
+  assert.ok(readFileSync(join(dir, 'out.sql'), 'utf8').includes('/home/user/public_html/wp-content/uploads\\\\new\\\\a.jpg'));
+});

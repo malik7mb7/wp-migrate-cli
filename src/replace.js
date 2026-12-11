@@ -164,7 +164,36 @@ const SERIALIZED_START = /^(?:N;|[bidrR]:[^;]{1,64};|[sSOCE]:\d+:"|a:\d+:\{)/;
 const SURELY_SERIALIZED = /^(?:[sS]:\d+:"|[OCE]:\d+:"|a:\d+:\{)/;
 const ESCAPED_STRING = /(?:^|[;{])S:\d+:"/; // PHP's escaped form, which PHP itself never writes
 const EMBEDDED_SERIALIZED = /(?:^|[^A-Za-z0-9])[sS]:\d+:"/;
+// The same inside a JSON string, where the quote is written \" (or \\\" one level deeper).
+const JSON_SERIALIZED = /(?:^|[^A-Za-z0-9])[sS]:\d+:\\+"/;
 const isSpace = (c) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
+
+/** Where each JSON string in valid JSON text starts and ends, without its quotes. */
+function* jsonStrings(buf) {
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] !== 0x22) continue;
+    let j = i + 1;
+    while (buf[j] !== 0x22) j += buf[j] === 0x5c ? 2 : 1;
+    yield [i + 1, j];
+    i = j;
+  }
+}
+
+/** Write a string as the inside of a JSON string, with \/ and \u00e9 escapes or without them. */
+function jsonEncode(text, style) {
+  let out = JSON.stringify(text).slice(1, -1);
+  if (style.slash) out = out.replace(/\//g, '\\/');
+  if (style.unicode) out = out.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return out;
+}
+
+/** The escaping style that writes `raw` back byte for byte from its decoded text, or null if none does. */
+function jsonStyle(text, raw, hint) {
+  const styles = [hint, { slash: !hint.slash, unicode: hint.unicode }, { slash: hint.slash, unicode: !hint.unicode }, { slash: !hint.slash, unicode: !hint.unicode }];
+  return styles.find((style) => jsonEncode(text, style) === raw) ?? null;
+}
+
+const isUtf8 = (buf) => Buffer.from(buf.toString('utf8'), 'utf8').equals(buf);
 
 export function createReplacer(pairs) {
   const list = pairs.map((p) => {
@@ -199,7 +228,7 @@ export function createReplacer(pairs) {
   };
 
   /** One pass, leftmost then longest, so that new text is never replaced a second time. */
-  function plain(buf) {
+  function plain(buf, issues) {
     const low = folds ? lowerAscii(buf) : null;
     const next = list.map((p) => find(p, buf, low, 0));
     const parts = [];
@@ -231,7 +260,10 @@ export function createReplacer(pairs) {
       done = end;
       if (list[best].backslashes) {
         const tail = readTail(buf, end, list[best].backslashes);
-        if (tail.ambiguous) stats.ambiguous++;
+        if (tail.ambiguous) {
+          stats.ambiguous++;
+          issues?.add('partial-windows-path');
+        }
         parts.push(tail.text);
         done = tail.end;
       }
@@ -261,12 +293,58 @@ export function createReplacer(pairs) {
         return buf;
       }
     }
+    const text = buf.toString('latin1');
+    // JSON whose strings hold serialized data: rewrite each string decoded, so the lengths count real bytes.
+    if (JSON_SERIALIZED.test(text) && depth < MAX_DEPTH) {
+      const done = json(buf, a, b, body, issues, depth);
+      if (done) return done;
+    }
     // Text that carries serialized pieces inside it: changing it would break their lengths.
-    if (EMBEDDED_SERIALIZED.test(buf.toString('latin1'))) {
+    if (EMBEDDED_SERIALIZED.test(text) || JSON_SERIALIZED.test(text)) {
       issues.add('embedded-serialized');
       return buf;
     }
-    return plain(buf);
+    return plain(buf, issues);
+  }
+
+  /**
+   * A value that is JSON as a whole. Each string that holds the old value is decoded, rewritten
+   * (serialized data in it gets new lengths) and written back in the same escaping style.
+   * Returns null when the value is not JSON; then the caller leaves it as it was.
+   */
+  function json(buf, a, b, body, issues, depth) {
+    if (!isUtf8(body)) return null;
+    const source = body.toString('utf8');
+    try {
+      JSON.parse(source);
+    } catch {
+      return null;
+    }
+    const hint = { slash: source.includes('\\/'), unicode: !/[^\x00-\x7f]/.test(source) };
+    const parts = [];
+    let done = 0;
+    for (const [start, end] of jsonStrings(body)) {
+      const raw = body.toString('utf8', start, end);
+      const text = JSON.parse(`"${raw}"`);
+      const decoded = Buffer.from(text, 'utf8');
+      if (!contains(decoded)) continue;
+      const style = jsonStyle(text, raw, hint);
+      if (!style) {
+        issues.add('json-serialized');
+        return buf;
+      }
+      const changed = value(decoded, issues, depth + 1);
+      if (changed === decoded) continue;
+      if (!isUtf8(changed)) {
+        issues.add('json-serialized');
+        return buf;
+      }
+      parts.push(body.subarray(done, start), Buffer.from(jsonEncode(changed.toString('utf8'), style), 'utf8'));
+      done = end;
+    }
+    if (!parts.length) return buf;
+    parts.push(body.subarray(done));
+    return Buffer.concat([buf.subarray(0, a), ...parts, buf.subarray(b)]);
   }
 
   function serialized(buf, a, b, body, tokens, issues, depth) {
@@ -296,6 +374,8 @@ export const ISSUE_TEXT = {
   'broken-serialized': 'looks serialized but does not parse; left as it was',
   'escaped-serialized': 'has a serialized string in PHP\'s escaped S: form; left as it was',
   'embedded-serialized': 'has serialized data inside other text; left as it was',
+  'json-serialized': 'has serialized data inside JSON written in a style this tool cannot write back exactly; left as it was',
+  'partial-windows-path': 'a Windows path was only partly rewritten, because a backslash after it may be an escape such as \\n',
   'custom-payload': 'custom Serializable payload mentions the old value; left as it was',
   'array-key': 'an array key mentions the old value; keys are not rewritten',
   'outside-insert': 'old value found outside inserted rows; left as it was',
